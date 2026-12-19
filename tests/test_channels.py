@@ -255,6 +255,31 @@ def test_whatsapp_signature_and_handshake():
     assert ch.handle_verification({"hub.mode": "subscribe", "hub.verify_token": "bad", "hub.challenge": "42"})[0] == 403
 
 
+@pytest.mark.parametrize("payload", [
+    [], {"entry": [None]}, {"entry": "x"}, {"entry": [{"changes": None}]},
+    {"entry": [{"changes": [{"value": None}]}]},
+    {"entry": [{"changes": [{"value": {"messages": None}}]}]},
+    *[{"entry": [{"changes": [{"value": {"messages": [msg]}}]}]} for msg in [
+        "unexpected", {"type": "text", "text": None}, {"type": "text", "text": {"body": []}},
+        {"type": "interactive", "interactive": None},
+        {"type": "interactive", "interactive": {"button_reply": "unknown"}},
+        {"type": "button", "button": {"payload": 42}},
+    ]],
+])
+def test_whatsapp_skips_unreadable_webhook_parts(payload):
+    assert wa().parse_webhook(payload) == []
+
+
+def test_whatsapp_keeps_text_next_to_malformed_messages():
+    payload = {"entry": [{"changes": [{"value": {"messages": [
+        {"type": "interactive", "interactive": None},
+        {"type": "text", "from": "demo", "id": "m1", "text": {"body": "hello"}},
+        {"type": "button", "button": ["bad"]},
+    ]}}]}]}
+    events = wa().parse_webhook(payload)
+    assert [(e.sender, e.text, e.external_id) for e in events] == [("demo", "hello", "m1")]
+
+
 def test_whatsapp_parses_button_and_list_replies():
     payload = {"entry": [{"changes": [{"value": {"messages": [
         {"from": "919800000000", "type": "interactive", "interactive": {"type": "list_reply", "list_reply": {"id": "ap|abc123def4|snooze"}}},

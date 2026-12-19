@@ -201,21 +201,39 @@ class WhatsAppChannel(Channel):
 
     def parse_webhook(self, payload: dict[str, Any]) -> list[InboundEvent]:
         events: list[InboundEvent] = []
-        for entry in payload.get("entry", []):
-            for change in entry.get("changes", []):
-                for msg in change.get("value", {}).get("messages", []):
-                    sender = str(msg.get("from", ""))
-                    mid = str(msg["id"])[:200] if msg.get("id") else None
-                    if msg.get("type") == "interactive":
-                        inter = msg.get("interactive", {})
-                        reply = inter.get("button_reply") or inter.get("list_reply") or {}
-                        decoded = decode_action(reply.get("id", ""))
-                        if decoded:
-                            events.append(InboundEvent(channel=self.type, sender=sender, approval_id=decoded[0], action=decoded[1], external_id=mid))
-                    elif msg.get("type") == "button":            # quick-reply button of a template message
-                        decoded = decode_action((msg.get("button") or {}).get("payload", ""))
-                        if decoded:
-                            events.append(InboundEvent(channel=self.type, sender=sender, approval_id=decoded[0], action=decoded[1], external_id=mid))
-                    elif msg.get("type") == "text":
-                        events.append(InboundEvent(channel=self.type, sender=sender, text=msg.get("text", {}).get("body", ""), external_id=mid))
+        def objects(parent: Any, key: str):
+            items = parent.get(key) if isinstance(parent, dict) else None
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        yield item
+
+        for entry in objects(payload, "entry"):
+            for change in objects(entry, "changes"):
+                for msg in objects(change.get("value"), "messages"):
+                    sender = msg.get("from", "")
+                    mid = msg.get("id")
+                    if not isinstance(sender, str) or (mid is not None and not isinstance(mid, str)):
+                        continue
+                    mid = mid[:200] if mid else None
+                    kind = msg.get("type")
+                    if kind == "text":
+                        text = msg.get("text")
+                        if isinstance(text, dict) and isinstance(text.get("body"), str):
+                            events.append(InboundEvent(channel=self.type, sender=sender, text=text["body"], external_id=mid))
+                        continue
+                    if kind == "interactive":
+                        inter = msg.get("interactive")
+                        if not isinstance(inter, dict):
+                            continue
+                        reply = inter.get("button_reply") or inter.get("list_reply")
+                        data = reply.get("id") if isinstance(reply, dict) else None
+                    elif kind == "button":            # quick-reply button of a template message
+                        button = msg.get("button")
+                        data = button.get("payload") if isinstance(button, dict) else None
+                    else:
+                        continue
+                    decoded = decode_action(data) if isinstance(data, str) else None
+                    if decoded:
+                        events.append(InboundEvent(channel=self.type, sender=sender, approval_id=decoded[0], action=decoded[1], external_id=mid))
         return events
